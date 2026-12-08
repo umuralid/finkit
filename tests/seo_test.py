@@ -2,14 +2,14 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 import re, xml.etree.ElementTree as ET, os
 root=Path(__file__).resolve().parent.parent
-pages=list((root/'calculators').glob('*.html'));assert len(pages)==255
-assert len(ET.parse(root/'sitemap.xml').getroot())==256
+pages=list((root/'calculators').glob('*.html'));assert len(pages)==507
+assert len(ET.parse(root/'sitemap.xml').getroot())==508
 for page in pages:
  text=page.read_text();assert '<title>' in text and 'rel="canonical"' in text
  for link in re.findall(r'href="([^"#]+)"',text):
   if link.startswith(('http:','https:')):continue
   target=(page.parent/link.split('?')[0]);assert target.exists(),(page,link)
-print('PASS 254 calculator pages, directory, 256 sitemap URLs and local links')
+print('PASS 506 calculator pages, directory, 508 sitemap URLs and local links')
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox']);pg=b.new_page(viewport={'width':390,'height':844});errors=[];pg.on('pageerror',lambda e:errors.append(str(e)))
  for id,field,value,result in [('us-single','income','50400','5,800'),('sip','rate','0','240,000')]:
