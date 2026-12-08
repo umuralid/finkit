@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://umuralid.github.io/finkit/sitemap.xml

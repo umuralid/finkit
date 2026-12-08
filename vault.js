@@ -1,0 +1,17 @@
+/* FinKit local vault. No network calls. Only encrypted envelopes enter IndexedDB. */
+'use strict';
+(function(root){
+const enc=new TextEncoder(),dec=new TextDecoder('utf-8',{fatal:true}), ITER=600000, MAX=30_000_000, AAD=enc.encode('FinKit vault envelope v1');
+const b64=a=>{let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)};
+function un64(s,n){if(typeof s!=='string'||s.length>MAX||s.length%4!==0||!/^[A-Za-z0-9+/]*={0,2}$/.test(s))throw Error('Invalid encrypted file');let a=Uint8Array.from(atob(s),x=>x.charCodeAt(0));if(n!==undefined&&a.length!==n)throw Error('Invalid encrypted file');return a}
+function check(e){if(!e||e.format!=='finkit-vault'||e.version!==1||e.kdf!=='PBKDF2-SHA256'||e.iterations!==ITER||e.cipher!=='AES-256-GCM')throw Error('Unsupported vault format');return {salt:un64(e.salt,16),iv:un64(e.iv,12),data:un64(e.data)}}
+async function derive(password,salt){if(typeof password!=='string'||password.length>1024)throw Error('Invalid password');let material=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:ITER,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}
+async function newKey(password){if(password.length<12)throw Error('Use at least 12 characters');let salt=crypto.getRandomValues(new Uint8Array(16));return {key:await derive(password,salt),salt:b64(salt)}}
+async function seal(session,state){let iv=crypto.getRandomValues(new Uint8Array(12)),plain=enc.encode(JSON.stringify(state));if(plain.length>15_000_000)throw Error('Vault exceeds supported size');let data=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:AAD,tagLength:128},session.key,plain));return {format:'finkit-vault',version:1,kdf:'PBKDF2-SHA256',iterations:ITER,cipher:'AES-256-GCM',salt:session.salt,iv:b64(iv),data:b64(data)}}
+async function open(e,password){let {salt,iv,data}=check(e),key=await derive(password,salt);let raw;try{raw=await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:AAD,tagLength:128},key,data)}catch{throw Error('Incorrect password or damaged encrypted file')}return {session:{key,salt:e.salt},state:JSON.parse(dec.decode(raw))}}
+function db(){return new Promise((resolve,reject)=>{let r=indexedDB.open('finkit-private-v3',1);r.onupgradeneeded=()=>r.result.createObjectStore('vault');r.onsuccess=()=>{r.result.onversionchange=()=>r.result.close();resolve(r.result)};r.onerror=()=>reject(r.error);r.onblocked=()=>reject(Error('Close other FinKit tabs and retry'))})}
+async function read(){let d=await db();try{return await new Promise((res,rej)=>{let t=d.transaction('vault'),r=t.objectStore('vault').get('primary');r.onsuccess=()=>res(r.result||null);r.onerror=()=>rej(r.error)})}finally{d.close()}}
+// Compare-and-swap prevents two tabs silently overwriting each other.
+async function write(envelope,expected){check(envelope);let d=await db();try{return await new Promise((res,rej)=>{let t=d.transaction('vault','readwrite'),s=t.objectStore('vault'),r=s.get('primary'),revision=crypto.randomUUID(),conflict=false;t.oncomplete=()=>res(revision);t.onabort=()=>rej(conflict?Error('Vault changed in another tab. Export an encrypted backup before reloading.'):t.error||Error('Vault write failed'));r.onsuccess=()=>{if((r.result?.revision||null)!==expected){conflict=true;t.abort();return}s.put({revision,envelope},'primary')}})}finally{d.close()}}
+root.FinVault={newKey,seal,open,read,write,check};
+})(globalThis);
